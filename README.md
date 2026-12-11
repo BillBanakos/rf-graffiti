@@ -1,39 +1,49 @@
 # RF Graffiti 📡🎨
 
-**Write text and images into the radio spectrum with an ADALM-Pluto / Pluto+ SDR.**
+**Write live text and drag-and-drop photos into the radio spectrum with an SDR (ADALM-Pluto / Pluto+ / AD936x, or SoapySDR).**
 
-The Pluto transmits a signal whose *spectrogram* is your picture. The same Pluto receives it and draws a live waterfall, and your text appears, scrolling through the spectrum. You can type new text live and it is on air in about a second.
+The SDR transmits a signal whose *spectrogram* is your text or photo. The same SDR receives it and renders a smooth live waterfall in real time. Just run `python rf_graffiti.py` — it automatically discovers your SDR, reads its hardware attributes, calibrates gain & cyclic buffer ratio (no separate test scripts needed!), and opens the live studio window.
 
 <p align="center">
   <img src="docs/real_capture.png" height="420" alt="Real capture on a Pluto+ (loopback)">
   &nbsp;&nbsp;
   <img src="docs/demo.png" height="420" alt="Simulated waterfall with frequency and time axes">
 </p>
-<p align="center"><sub>Left: real Pluto+ loopback capture. Right: GUI (simulated): live spectrum, frequency axis in MHz, time axis in seconds.</sub></p>
+<p align="center"><sub>Left: real Pluto+ loopback capture. Right: waterfall with frequency and time axes.</sub></p>
 
 Made by the IEEE Student Branch, University of Patras: Electronics SIG (RF/analog track).
 
 ---
 
+## Highlights
+
+- **Live interactive desktop studio** (`PySide6` / `PyQt`): smooth 30+ FPS spectrum + waterfall display with hover crosshair readout (`MHz`, `dB`, `seconds ago`), colormaps, DC-spike suppression, and live TX preview.
+- **Write live inside the window**: type single- or multi-line text (`Shift+Enter` for new line) and press **Enter** (or click **Transmit Text**) to transmit immediately without freezing the UI.
+- **Drag & drop any photo**: drop any `.png`, `.jpg`, `.webp`, `.bmp`, or `.gif` anywhere onto the running window (or press **`Ctrl+V`** to paste a screenshot, or click **Photo...**). Handles phone EXIF rotation, transparent logos, auto-contrast, and perceptual dB grayscale mapping so real photos look crisp in the waterfall.
+- **Automatic SDR discovery & attribute detection**: scans USB & network IIO contexts (`iio.scan_contexts()`, `ip:192.168.2.1`, `ip:pluto.local`, `ip:192.168.3.1`, plus optional `SoapySDR`), reads exact hardware capabilities (chip/model, channels, LO range, sample rate range, TX/RX gain ranges, RF bandwidth, firmware, temperature), and automatically clamps controls to hardware limits.
+- **Zero-test built-in auto-calibration**: on connect, a fast (~1.2 s) single-pass probe automatically checks loopback SNR, tunes RX/TX gain out of clipping, and measures the cyclic TX buffer playback ratio (`--buf-fix 1/2/4`) — no need to run `tools/tone_test.py` or `tools/loop_test.py` first.
+- **Zero-config Windows `pylibiio` fix**: automatically patches the `find_library("c") -> None` bug on Windows at runtime.
+- **Seamless Simulation fallback**: if no SDR is plugged in, starts immediately in Simulation Mode; plug in your SDR later and click **Rescan**.
+
+---
+
 ## How it works
 
-A waterfall shows **time on one axis and frequency on the other**, with brightness = power. So to draw a picture, we just choose how much power each frequency gets at each moment:
+A waterfall shows **time on one axis and frequency on the other**, with brightness = power. So to draw a picture, we choose how much power each frequency gets at each moment:
 
 | Image | Signal |
 |---|---|
-| column | a subcarrier (one FFT bin, ~3.9 kHz wide) |
+| column | a subcarrier (one FFT bin, ~3.9 kHz wide at 1 MSPS / 256-pt) |
 | row | one moment in time (one OFDM symbol) |
-| pixel brightness | amplitude of that subcarrier |
+| pixel brightness | amplitude of that subcarrier (perceptually dB-mapped for photos) |
 
 For every row:
 
-1. Build a spectrum: pixel brightness → subcarrier amplitude, **random phase** for each subcarrier (keeps the peak-to-average power ratio low).
+1. Build a spectrum: pixel brightness → subcarrier amplitude, **random phase** for each subcarrier (keeps peak-to-average power ratio low).
 2. **IFFT** → time-domain IQ samples.
-3. Window and **overlap-add** consecutive symbols (no splatter at symbol edges).
+3. Window and **overlap-add** consecutive symbols (clean spectral edges).
 
-This is OFDM with on-off keyed subcarriers (the same idea as Wi-Fi/4G, but every subcarrier carries a *pixel* instead of data). In signal-processing terms it is an **inverse STFT**: we synthesize a signal from the spectrogram we want, and the receiver's FFT waterfall turns it back into the picture. Ham radio's *Hellschreiber* (1920s) paints text in time and frequency in a similar way.
-
-The whole image is transmitted from a **cyclic TX buffer**, so it loops forever without the PC having to stream samples.
+This is OFDM with amplitude-modulated subcarriers (an **inverse STFT**): we synthesize a signal from the target spectrogram, and the receiver's FFT waterfall turns it back into your text or photo.
 
 ## Hardware setup
 
@@ -45,13 +55,13 @@ Pluto TX1 ──[ 30 dB attenuator ]──▶ Pluto RX1        (or ▶ spectrum 
 
 - With the defaults (TX gain −20 dB, max Pluto output ≈ +7 dBm), RX1 sees about **−43 dBm**, well within safe limits.
 - Use **TX1 → RX1**. On a Pluto+ the TX2/RX2 ports are not used by default.
-- Tested with a **Pluto+** over USB (`ip:192.168.2.1`).
+- Tested with a **Pluto+** over USB (`ip:192.168.2.1` / `usb:`).
 
 ## Installation
 
-### 1. libiio (system library)
+### 1. libiio (system library, for Pluto / IIO SDRs)
 
-- **Windows:** install `libiio-0.25-…-setup.exe` from the [libiio releases](https://github.com/analogdevicesinc/libiio/releases) and open a **new** terminal afterwards. Check with `Test-Path C:\Windows\System32\libiio.dll`.
+- **Windows:** install `libiio-0.25-…-setup.exe` from the [libiio releases](https://github.com/analogdevicesinc/libiio/releases) and open a **new** terminal afterwards.
 - **Linux:** `sudo apt install libiio0 libiio-utils` (or build from source).
 - **macOS:** install the `.pkg` from the libiio releases.
 
@@ -65,94 +75,62 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 3. Check the link
-
-```bash
-ping 192.168.2.1
-python tools/tone_test.py          # expect: "... dB above floor -> OK"
-```
-
 ## Usage
 
 ```bash
-# Text (use \n for a new line)
-python rf_graffiti.py --text "IEEE\nSB\nPATRAS"
+# Just run it! Auto-discovers SDR, reads attributes, auto-calibrates, opens live GUI
+python rf_graffiti.py
 
-# An image (logos with a transparent/white background work best)
+# Preload text or a photo/logo
+python rf_graffiti.py --text "IEEE\nSB\nPATRAS"
 python rf_graffiti.py --image logo.png
 
-# Transmit only, and watch it on a spectrum analyzer in spectrogram mode
-python rf_graffiti.py --text "IEEE" --tx-only
+# Inspect all connected SDRs and their auto-detected attributes
+python rf_graffiti.py --scan
 
-# No hardware: simulate, or save one screen as PNG
-python rf_graffiti.py --text "HELLO" --dry-run
+# Transmit only (headless, for viewing on a spectrum analyzer; supports live text/image paths in terminal)
+python rf_graffiti.py --tx-only
+
+# Start directly in simulation mode, or save a headless PNG preview
+python rf_graffiti.py --dry-run
 python rf_graffiti.py --text "HELLO" --save preview.png
 ```
-
-**Live text:** click the box at the bottom of the window, type, press **Enter**. The Pluto reconnects and transmits the new text (~1 s pause).
-
-The first ~2 s after start are a speed calibration: the script measures how fast your PC draws the waterfall and sets the loop length so the letters keep their proportions.
 
 ### Main options
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--text` / `--image` | `IEEE` | what to paint |
-| `--freq` | `1e9` | centre frequency [Hz] |
-| `--fs` | `1e6` | sample rate [Hz] = displayed span |
-| `--tx-gain` / `--rx-gain` | `-20` / `20` | gains [dB] |
-| `--cols` | `200` | image width in subcarriers (bandwidth = cols × fs / 256) |
+| `--text` / `--image` | `IEEE` | initial text or photo/logo to paint |
+| `--uri` | auto | optional SDR URI override (`ip:192.168.2.1`, `usb:...`) |
+| `--freq` | `1e9` | centre frequency [Hz] (auto-clamped to SDR range) |
+| `--fs` | `1e6` | sample rate / displayed span [Hz] |
+| `--tx-gain` / `--rx-gain` | `-20` / `20` | initial gains [dB] (auto-tuned on connect) |
+| `--buf-fix` | auto | cyclic-buffer multiplier (auto-detected on connect) |
+| `--no-autocal` | off | skip the ~1.2 s startup auto-calibration |
+| `--cols` / `--rows` | `200` / `140` | spectrogram resolution in FFT bins × rows |
 | `--duration` | auto | loop length [s] |
-| `--title` | `IEEE SB Patras` | title above the plot |
-| `--flip` | off | flip the image if it is upside down on your analyzer |
-| `--invert` | `auto` | invert image brightness (`yes`/`no`/`auto`) |
-| `--dc-gap` | `2` | bins left empty around DC (hides the LO leakage spike) |
-| `--buf-fix` | `4` | cyclic-buffer workaround, see Troubleshooting |
-| `--uri` | `ip:192.168.2.1` | Pluto address (`usb:` also works) |
+| `--binary` | off | threshold image to crisp on/off pixels |
+| `--invert` | `auto` | invert image brightness (`auto`/`yes`/`no`) |
+| `--flip` | off | flip image vertically |
+| `--scan` | off | list detected SDRs & hardware attributes and exit |
+| `--dry-run` | off | start in simulation mode without scanning hardware |
+| `--save` | — | render one simulated waterfall screen to PNG (headless) |
 
 Run `python rf_graffiti.py -h` for all options.
-
-## Troubleshooting
-
-**`TypeError: argument of type 'NoneType' is not iterable` on `import adi` (Windows)**
-The Python libiio bindings call `find_library("c")`, which returns `None` on modern Windows. Patch it:
-```powershell
-(Get-Content .venv\Lib\site-packages\iio\__init__.py) -replace 'find_library\("c"\)', '"msvcrt"' | Set-Content .venv\Lib\site-packages\iio\__init__.py
-```
-
-**`Fatal: program compiled against libxml 2 using libxml 20`**
-A libxml DLL version clash on Windows. It is usually harmless. If it bothers you, look for a stray `C:\Windows\System32\libxml.dll` (not `libxml2.dll`) and rename it.
-
-**The waterfall shows only noise and a centre line (no letters)**
-On our setup only **the first 1/4 of a cyclic TX buffer was played**, most likely because the Python bindings and the installed libiio are different versions. Pure tones still look fine, but the picture (which starts with silence) disappears. Measure it:
-```bash
-python tools/loop_test.py --n 2000000
-```
-- reports ~25% → keep the default `--buf-fix 4` (the buffer is sent 4× so the played quarter is one full copy)
-- reports ~100% → use `--buf-fix 1`
-
-**Text is faint** → raise `--rx-gain` (e.g. 30). **"RX near clipping" warning** → lower `--rx-gain` or `--tx-gain`.
-
-**Upside down on a spectrum analyzer** → `--flip`. Set the SA to spectrogram/waterfall mode, span ≈ `fs`, RBW 1–3 kHz.
 
 ## Repository layout
 
 ```
-rf_graffiti.py        main script: image → IQ, TX, live waterfall GUI, live text
-tools/tone_test.py    loopback sanity check (single tone)
-tools/loop_test.py    measures how much of a cyclic TX buffer is actually played
+rf_graffiti.py        CLI entry point (live GUI, --tx-only, --scan, --save)
+rfg/dsp.py            text/photo loading (EXIF, alpha, contrast), dB-perceptual OFDM IQ synthesis
+rfg/sdr.py            SDR auto-discovery, hardware attribute inspection, single-pass auto-calibration
+rfg/gui.py            native dark Qt GUI: fast waterfall, live text box, photo drag-and-drop, SDR panel
+tools/tone_test.py    standalone legacy loopback tone test (now built into auto-calibration)
+tools/loop_test.py    standalone legacy cyclic-buffer test (now built into auto-calibration)
 docs/                 images for this README
 requirements.txt
 LICENSE               MIT
 ```
-
-## Ideas / contributions
-
-- Stream continuously instead of a cyclic buffer (instant text updates)
-- Animated GIF → spectrum video
-- Same trick on other SDRs (HackRF, USRP, LimeSDR)
-
-Pull requests welcome.
 
 ## License
 

@@ -1,5 +1,6 @@
 numpy>=1.22
-matplotlib>=3.5
 pillow>=9.0
+PySide6>=6.5
+matplotlib>=3.5
 pyadi-iio>=0.0.16
 pylibiio==0.25        # match the installed libiio (0.25); libiio 1.x has a different API
